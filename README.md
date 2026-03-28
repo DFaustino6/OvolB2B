@@ -54,11 +54,13 @@ DB_DATABASE=ovol_b2b
 DB_USERNAME=root
 DB_PASSWORD=your_password
 
+REDIS_CLIENT=predis
 REDIS_HOST=127.0.0.1
 REDIS_PORT=6379
 REDIS_PREFIX=          # deixar vazio — obrigatório para pub/sub funcionar
 
 CACHE_STORE=redis
+QUEUE_CONNECTION=redis
 ```
 
 ### 3. Migrar e popular a base de dados
@@ -95,7 +97,7 @@ cd socket-server && node server.js
 
 ## Frontend Demo
 
-Abrir `http://localhost:8000/orders` no browser.
+Abrir `http://localhost:8000` no browser.
 
 - Login com email/password
 - Tabela de encomendas com estado em português
@@ -481,7 +483,7 @@ Detalhe de uma encomenda. Cliente recebe `403` se tentar aceder a encomenda de o
 
 #### `POST /orders`  (cliente)
 
-Criar encomenda em estado `draft`. O preço por item é resolvido pela tabela de preços do grupo do cliente (com fallback para `base_price`). Stock **não** é reservado nesta fase, porque é como se tratasse de um carinho e o admin é que submete a encomenda e é feita a validação de stock neste momento.
+Criar encomenda em estado `draft`. O preço por item é resolvido pela tabela de preços do grupo do cliente (com fallback para `base_price`). Stock **não** é reservado nesta fase, porque é como se tratasse de um carinho e o cliente quando submete a encomenda é feita a validação de stock nesse momento.
 
 **Request body:**
 ```json

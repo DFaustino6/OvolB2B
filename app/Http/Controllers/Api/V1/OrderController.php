@@ -51,6 +51,10 @@ class OrderController extends Controller
             'notes'              => 'nullable|string',
         ]);
 
+        if ($request->user()->isAdmin()) {
+            return response()->json(['message' => 'Only customers can create orders.'], 403);
+        }
+
         $customer = $request->user()->customer;
         $groupId  = $customer->customer_group_id;
 
@@ -99,6 +103,10 @@ class OrderController extends Controller
 
     public function submit(Request $request, int $id)
     {
+        if ($request->user()->isAdmin()) {
+            return response()->json(['message' => 'Only customers can submit orders.'], 403);
+        }
+
         $order    = Order::with('items.product')->findOrFail($id);
         $customer = $request->user()->customer;
 

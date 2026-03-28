@@ -181,6 +181,21 @@ class OrderTest extends TestCase
              ->assertStatus(403);
     }
 
+    public function test_admin_cannot_create_order(): void
+    {
+        $this->actingAs($this->admin)->postJson('/api/v1/orders', [
+            'items' => [['product_id' => $this->product->entity_id, 'quantity' => 1]],
+        ])->assertStatus(403);
+    }
+
+    public function test_admin_cannot_submit_order(): void
+    {
+        $order = Order::create(['customer_id' => $this->customer->id, 'status' => 'draft', 'total' => 10]);
+
+        $this->actingAs($this->admin)->postJson("/api/v1/orders/{$order->id}/submit")
+             ->assertStatus(403);
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     private function createSubmittedOrder(): Order
