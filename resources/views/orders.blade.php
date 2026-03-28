@@ -340,7 +340,7 @@ $(document).on('click', '#orders-body tr', function () {
             history.append(`<li><span>${h.status_label || h.status}</span><span style="color:#999">${h.created_at}</span></li>`);
         });
 
-        $('#order-dialog').dialog('option', 'title', `Encomenda #${o.id}`).dialog('open');
+        $('#order-dialog').data('order-id', o.id).dialog('option', 'title', `Encomenda #${o.id}`).dialog('open');
     }).fail(function () {
         notify('Erro ao carregar detalhe.');
     });
@@ -363,6 +363,12 @@ function connectSocket() {
             row.find('td:nth-child(2)').html(badgeHtml(data.status, data.status_label));
             row.addClass('row-updated');
             setTimeout(() => row.removeClass('row-updated'), 2100);
+        }
+
+        // Update the open dialog if it belongs to this order
+        const dialog = $('#order-dialog');
+        if (dialog.dialog('isOpen') && dialog.data('order-id') == data.order_id) {
+            $('#d-status').html(badgeHtml(data.status, data.status_label));
         }
 
         notify(`Encomenda #${data.order_id} atualizada para: ${data.status_label}`);
