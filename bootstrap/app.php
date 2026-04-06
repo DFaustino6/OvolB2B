@@ -16,10 +16,6 @@ return Application::configure(basePath: dirname(__DIR__))
             \App\Http\Middleware\ForceJsonResponse::class,
         ]);
 
-        $middleware->alias([
-            'role' => \App\Http\Middleware\RoleMiddleware::class,
-        ]);
-
         $middleware->redirectGuestsTo(fn() => null);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
@@ -36,5 +32,21 @@ return Application::configure(basePath: dirname(__DIR__))
                 return response()->json(['message' => "{$model} not found."], 404);
             }
             return response()->json(['message' => 'Not found.'], 404);
+        });
+
+        $exceptions->render(function (\Illuminate\Auth\Access\AuthorizationException $e, $_request) {
+            return response()->json(['message' => $e->getMessage() ?: 'Forbidden.'], 403);
+        });
+
+        $exceptions->render(function (\App\Exceptions\InvalidStatusTransitionException $e, $_request) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        });
+
+        $exceptions->render(function (\App\Exceptions\CreditLimitExceededException $e, $_request) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        });
+
+        $exceptions->render(function (\App\Exceptions\InsufficientStockException $e, $_request) {
+            return response()->json(['message' => $e->getMessage()], 422);
         });
     })->create();

@@ -1,0 +1,1644 @@
+openapi: 3.0.3
+info:
+  title: OVOL B2B API
+  description: |
+    REST API for the OVOL B2B e-commerce platform.
+
+    **Authentication**
+    - Customer endpoints use `auth:sanctum` (customers table).
+    - Admin endpoints use `auth:admin` (admin_users table).
+    - All protected endpoints require `Authorization: Bearer {token}`.
+  version: 1.0.0
+
+servers:
+  - url: /api/v1
+    description: Current environment
+
+tags:
+  - name: Customer Auth
+  - name: Customer Catalog
+  - name: Customer Orders
+  - name: Customer Company
+    description: Company admin — roles & member management
+  - name: Admin Auth
+  - name: Admin Dashboard
+  - name: Admin Companies
+  - name: Admin Customers
+  - name: Admin Customer Groups
+  - name: Admin Products
+  - name: Admin Categories
+  - name: Admin Orders
+
+components:
+  securitySchemes:
+    customerToken:
+      type: http
+      scheme: bearer
+      description: Sanctum token issued on customer login
+    adminToken:
+      type: http
+      scheme: bearer
+      description: Sanctum token issued on admin login
+
+  schemas:
+    # ── Shared ────────────────────────────────────────────────────
+    Pagination:
+      type: object
+      properties:
+        current_page: { type: integer }
+        last_page:    { type: integer }
+        per_page:     { type: integer }
+        total:        { type: integer }
+
+    ValidationError:
+      type: object
+      properties:
+        message: { type: string }
+        errors:
+          type: object
+          additionalProperties:
+            type: array
+            items: { type: string }
+
+    # ── Customer ──────────────────────────────────────────────────
+    Customer:
+      type: object
+      properties:
+        id:               { type: integer }
+        first_name:       { type: string }
+        last_name:        { type: string }
+        name:             { type: string }
+        email:            { type: string, format: email }
+        is_company_admin: { type: boolean }
+        permissions:
+          type: array
+          description: Effective permissions (admin gets all; others get their role permissions)
+          items: { type: string }
+          example: [orders.view, orders.create]
+        company:
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/CompanySummary'
+
+    # ── Company ───────────────────────────────────────────────────
+    CompanySummary:
+      type: object
+      properties:
+        id:                 { type: integer }
+        name:               { type: string }
+        nif:                { type: string, nullable: true }
+        street:             { type: string, nullable: true }
+        city:               { type: string, nullable: true }
+        postcode:           { type: string, nullable: true }
+        telephone:          { type: string, nullable: true }
+        group:              { type: string, nullable: true }
+        status:             { type: string, enum: [pending, approved, rejected] }
+        admin_customer_id:  { type: integer, nullable: true }
+        credit:
+          nullable: true
+          type: object
+          properties:
+            credit_limit:  { type: string }
+            balance:       { type: string }
+            available:     { type: string }
+            payment_days:  { type: integer }
+
+    Company:
+      type: object
+      properties:
+        id:                 { type: integer }
+        name:               { type: string }
+        nif:                { type: string, nullable: true }
+        status:             { type: string, enum: [pending, approved, rejected] }
+        admin_customer_id:  { type: integer, nullable: true }
+        address:
+          type: object
+          properties:
+            street:   { type: string, nullable: true }
+            city:     { type: string, nullable: true }
+            postcode: { type: string, nullable: true }
+            country:
+              nullable: true
+              type: object
+              properties:
+                id:       { type: integer }
+                name:     { type: string }
+                iso_code: { type: string }
+        telephone:       { type: string, nullable: true }
+        group:           { type: string, nullable: true, description: "Customer group code" }
+        credit:
+          nullable: true
+          type: object
+          properties:
+            credit_limit:  { type: string }
+            balance:       { type: string }
+            available:     { type: string }
+            payment_days:  { type: integer }
+        customers_count: { type: integer }
+
+    CompanyRole:
+      type: object
+      properties:
+        id:          { type: integer }
+        company_id:  { type: integer }
+        name:        { type: string }
+        permissions:
+          type: array
+          items:
+            type: object
+            properties:
+              id:         { type: integer }
+              permission: { type: string }
+        created_at:  { type: string, format: date-time }
+
+    CustomerGroup:
+      type: object
+      properties:
+        id:              { type: integer }
+        code:            { type: string }
+        companies_count: { type: integer }
+
+    # ── Product ───────────────────────────────────────────────────
+    Product:
+      type: object
+      properties:
+        id:          { type: integer }
+        sku:         { type: string }
+        name:        { type: string }
+        description: { type: string, nullable: true }
+        price:       { type: string, description: "Group price or base_price" }
+        base_price:  { type: string }
+        qty:         { type: integer }
+        is_in_stock: { type: boolean }
+        is_active:   { type: boolean }
+        category_id: { type: integer, nullable: true }
+
+    # ── Category ──────────────────────────────────────────────────
+    Category:
+      type: object
+      properties:
+        id:          { type: integer }
+        name:        { type: string }
+        description: { type: string, nullable: true }
+
+    # ── Order ─────────────────────────────────────────────────────
+    OrderItem:
+      type: object
+      properties:
+        product_id: { type: integer }
+        sku:        { type: string }
+        name:       { type: string }
+        quantity:   { type: integer }
+        price:      { type: string }
+        row_total:  { type: string }
+
+    OrderStatusHistory:
+      type: object
+      properties:
+        status:       { type: string }
+        status_label: { type: string }
+        created_at:   { type: string, format: date-time }
+
+    Order:
+      type: object
+      properties:
+        id:              { type: integer }
+        status:          { type: string, enum: [draft, submitted, approved, preparing, shipped, cancelled] }
+        status_label:    { type: string }
+        subtotal:        { type: string }
+        vat_rate:        { type: string }
+        vat_amount:      { type: string }
+        shipping_cost:   { type: string }
+        total:           { type: string }
+        notes:           { type: string, nullable: true }
+        created_at:      { type: string, format: date-time }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/OrderItem' }
+        status_history:
+          type: array
+          items: { $ref: '#/components/schemas/OrderStatusHistory' }
+        customer:
+          nullable: true
+          type: object
+          properties:
+            id:      { type: integer }
+            name:    { type: string }
+            email:   { type: string }
+            company: { type: string, nullable: true }
+
+  responses:
+    Unauthenticated:
+      description: Missing or invalid token
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              message: { type: string, example: Unauthenticated. }
+    Forbidden:
+      description: Forbidden
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              message: { type: string, example: Forbidden. }
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              message: { type: string, example: Not Found. }
+    UnprocessableEntity:
+      description: Validation error
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ValidationError' }
+
+# ════════════════════════════════════════════════════════════════
+# PATHS
+# ════════════════════════════════════════════════════════════════
+paths:
+
+  # ── Customer Auth ────────────────────────────────────────────
+  /auth/login:
+    post:
+      tags: [Customer Auth]
+      summary: Customer login
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email:    { type: string, format: email }
+                password: { type: string }
+      responses:
+        '200':
+          description: Login successful
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token: { type: string }
+                  data:  { $ref: '#/components/schemas/Customer' }
+        '401':
+          description: Invalid credentials
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  /auth/logout:
+    post:
+      tags: [Customer Auth]
+      summary: Customer logout
+      security: [{ customerToken: [] }]
+      responses:
+        '200':
+          description: Logged out
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+
+  /me:
+    get:
+      tags: [Customer Auth]
+      summary: Get authenticated customer profile
+      security: [{ customerToken: [] }]
+      responses:
+        '200':
+          description: Customer profile
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Customer' }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+    patch:
+      tags: [Customer Auth]
+      summary: Update authenticated customer profile
+      security: [{ customerToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                first_name:       { type: string }
+                last_name:        { type: string }
+                email:            { type: string, format: email }
+                current_password: { type: string, description: Required when changing password }
+                password:         { type: string, minLength: 8 }
+                password_confirmation: { type: string }
+      responses:
+        '200':
+          description: Profile updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Customer' }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  # ── Customer Catalog ─────────────────────────────────────────
+  /products:
+    get:
+      tags: [Customer Catalog]
+      summary: List active products (paginated)
+      security: [{ customerToken: [] }]
+      parameters:
+        - in: query
+          name: search
+          schema: { type: string }
+          description: Filter by product name or SKU
+        - in: query
+          name: category_id
+          schema: { type: integer }
+        - in: query
+          name: in_stock
+          schema: { type: boolean }
+        - in: query
+          name: per_page
+          schema: { type: integer, default: 20 }
+      responses:
+        '200':
+          description: Paginated product list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Product' }
+                  meta: { $ref: '#/components/schemas/Pagination' }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+
+  /products/{id}:
+    get:
+      tags: [Customer Catalog]
+      summary: Get single product
+      security: [{ customerToken: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      responses:
+        '200':
+          description: Product detail
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Product' }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /categories:
+    get:
+      tags: [Customer Catalog]
+      summary: List categories (read-only, for catalog filter)
+      security: [{ customerToken: [] }]
+      responses:
+        '200':
+          description: Category list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Category' }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+
+  /company/users:
+    get:
+      tags: [Customer Catalog]
+      summary: List users in the authenticated customer's company
+      security: [{ customerToken: [] }]
+      responses:
+        '200':
+          description: Company user list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Customer' }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+
+  # ── Customer Orders ──────────────────────────────────────────
+  /orders:
+    get:
+      tags: [Customer Orders]
+      summary: List orders for the authenticated customer
+      security: [{ customerToken: [] }]
+      responses:
+        '200':
+          description: Order list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Order' }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+    post:
+      tags: [Customer Orders]
+      summary: Create a new draft order
+      security: [{ customerToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items]
+              properties:
+                items:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: object
+                    required: [product_id, quantity]
+                    properties:
+                      product_id: { type: integer }
+                      quantity:   { type: integer, minimum: 1 }
+                notes:           { type: string }
+                shipping_name:   { type: string }
+                shipping_street: { type: string }
+                shipping_city:   { type: string }
+                shipping_postcode: { type: string }
+                shipping_country:  { type: string }
+      responses:
+        '201':
+          description: Draft order created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Order' }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  /orders/{id}:
+    get:
+      tags: [Customer Orders]
+      summary: Get order detail
+      security: [{ customerToken: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      responses:
+        '200':
+          description: Order detail
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Order' }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [Customer Orders]
+      summary: Cancel a draft order
+      security: [{ customerToken: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      responses:
+        '204':
+          description: Order cancelled
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          description: Order is not in draft status
+
+  /orders/{id}/submit:
+    post:
+      tags: [Customer Orders]
+      summary: Submit a draft order (reserves stock, charges credit)
+      security: [{ customerToken: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      responses:
+        '200':
+          description: Order submitted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Order' }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '422':
+          description: Insufficient stock or credit limit exceeded
+
+  /orders/{id}/reorder:
+    post:
+      tags: [Customer Orders]
+      summary: Clone a previous order as a new draft
+      security: [{ customerToken: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      responses:
+        '201':
+          description: New draft order created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Order' }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+
+  # ── Admin Auth ───────────────────────────────────────────────
+  /admin/auth/login:
+    post:
+      tags: [Admin Auth]
+      summary: Admin login
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username: { type: string }
+                password: { type: string }
+      responses:
+        '200':
+          description: Login successful
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token: { type: string }
+                  data:
+                    type: object
+                    properties:
+                      id:         { type: integer }
+                      username:   { type: string }
+                      email:      { type: string }
+                      first_name: { type: string }
+                      last_name:  { type: string }
+        '401':
+          description: Invalid credentials
+
+  /admin/auth/logout:
+    post:
+      tags: [Admin Auth]
+      summary: Admin logout
+      security: [{ adminToken: [] }]
+      responses:
+        '200':
+          description: Logged out
+
+  /admin/me:
+    get:
+      tags: [Admin Auth]
+      summary: Get authenticated admin profile
+      security: [{ adminToken: [] }]
+      responses:
+        '200':
+          description: Admin profile
+
+  /admin/dashboard:
+    get:
+      tags: [Admin Dashboard]
+      summary: Dashboard KPIs
+      security: [{ adminToken: [] }]
+      responses:
+        '200':
+          description: Dashboard data
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      orders_today:     { type: integer }
+                      orders_pending:   { type: integer }
+                      revenue_month:    { type: string }
+                      customers_total:  { type: integer }
+
+  # ── Admin Companies ──────────────────────────────────────────
+  /admin/companies:
+    get:
+      tags: [Admin Companies]
+      summary: List companies
+      security: [{ adminToken: [] }]
+      parameters:
+        - in: query
+          name: search
+          schema: { type: string }
+        - in: query
+          name: per_page
+          schema: { type: integer, default: 20 }
+      responses:
+        '200':
+          description: Paginated company list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Company' }
+                  meta: { $ref: '#/components/schemas/Pagination' }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+    post:
+      tags: [Admin Companies]
+      summary: Create company
+      security: [{ adminToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:              { type: string }
+                nif:               { type: string }
+                street:            { type: string }
+                city:              { type: string }
+                postcode:          { type: string }
+                telephone:         { type: string }
+                customer_group_id: { type: integer }
+                credit_limit:      { type: number }
+                payment_days:      { type: integer }
+      responses:
+        '201':
+          description: Company created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Company' }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  /admin/companies/{id}:
+    get:
+      tags: [Admin Companies]
+      summary: Get company
+      security: [{ adminToken: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      responses:
+        '200':
+          description: Company detail
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Company' }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [Admin Companies]
+      summary: Update company
+      security: [{ adminToken: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:               { type: string }
+                nif:                { type: string }
+                street:             { type: string }
+                city:               { type: string }
+                postcode:           { type: string }
+                telephone:          { type: string }
+                country_id:         { type: integer }
+                customer_group_id:  { type: integer }
+                status:             { type: string, enum: [pending, approved, rejected] }
+                admin_customer_id:  { type: integer, nullable: true }
+                credit_limit:       { type: number }
+                payment_days:       { type: integer }
+      responses:
+        '200':
+          description: Company updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Company' }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+    delete:
+      tags: [Admin Companies]
+      summary: Delete company
+      security: [{ adminToken: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      responses:
+        '204':
+          description: Company deleted
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /admin/companies/{id}/status:
+    patch:
+      tags: [Admin Companies]
+      summary: Update company approval status
+      description: Approve or reject a company. Approved companies allow their customers to log in.
+      security: [{ adminToken: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [pending, approved, rejected] }
+      responses:
+        '200':
+          description: Status updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Company' }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  # ── Admin Customers ──────────────────────────────────────────
+  /admin/customers:
+    get:
+      tags: [Admin Customers]
+      summary: List customers
+      security: [{ adminToken: [] }]
+      parameters:
+        - in: query
+          name: search
+          schema: { type: string }
+        - in: query
+          name: company_id
+          schema: { type: integer }
+        - in: query
+          name: per_page
+          schema: { type: integer, default: 20 }
+      responses:
+        '200':
+          description: Paginated customer list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Customer' }
+                  meta: { $ref: '#/components/schemas/Pagination' }
+    post:
+      tags: [Admin Customers]
+      summary: Create customer
+      security: [{ adminToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [first_name, last_name, email, company_id]
+              properties:
+                first_name:  { type: string }
+                last_name:   { type: string }
+                email:       { type: string, format: email }
+                company_id:  { type: integer }
+      responses:
+        '201':
+          description: Customer created (welcome email queued)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Customer' }
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  /admin/customers/{id}:
+    get:
+      tags: [Admin Customers]
+      summary: Get customer
+      security: [{ adminToken: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      responses:
+        '200':
+          description: Customer detail
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Customer' }
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [Admin Customers]
+      summary: Update customer
+      security: [{ adminToken: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                first_name: { type: string }
+                last_name:  { type: string }
+                email:      { type: string, format: email }
+      responses:
+        '200':
+          description: Customer updated
+    delete:
+      tags: [Admin Customers]
+      summary: Soft-delete customer
+      security: [{ adminToken: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      responses:
+        '204':
+          description: Customer deleted
+
+  # ── Admin Customer Groups ────────────────────────────────────
+  /admin/customer-groups:
+    get:
+      tags: [Admin Customer Groups]
+      summary: List customer groups (reference data)
+      security: [{ adminToken: [] }]
+      responses:
+        '200':
+          description: Customer group list
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/CustomerGroup' }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+    post:
+      tags: [Admin Customer Groups]
+      summary: Create customer group
+      security: [{ adminToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string, example: STANDARD }
+      responses:
+        '201':
+          description: Group created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomerGroup' }
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  /admin/customer-groups/{id}:
+    patch:
+      tags: [Admin Customer Groups]
+      summary: Update customer group code
+      security: [{ adminToken: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string }
+      responses:
+        '200':
+          description: Group updated
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+    delete:
+      tags: [Admin Customer Groups]
+      summary: Delete customer group
+      description: Fails if any companies are using this group.
+      security: [{ adminToken: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      responses:
+        '204':
+          description: Group deleted
+        '422':
+          description: Group is in use by one or more companies
+
+  # ── Admin Products ───────────────────────────────────────────
+  /admin/products:
+    get:
+      tags: [Admin Products]
+      summary: List all products (including inactive)
+      security: [{ adminToken: [] }]
+      parameters:
+        - in: query
+          name: search
+          schema: { type: string }
+        - in: query
+          name: category_id
+          schema: { type: integer }
+        - in: query
+          name: in_stock
+          schema: { type: boolean }
+        - in: query
+          name: is_active
+          schema: { type: boolean }
+        - in: query
+          name: per_page
+          schema: { type: integer, default: 20 }
+      responses:
+        '200':
+          description: Paginated product list
+    post:
+      tags: [Admin Products]
+      summary: Create product
+      security: [{ adminToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sku, name, base_price]
+              properties:
+                sku:         { type: string }
+                name:        { type: string }
+                description: { type: string }
+                base_price:  { type: number }
+                qty:         { type: integer, default: 0 }
+                is_in_stock: { type: boolean, default: false }
+                is_active:   { type: boolean, default: true }
+                category_id: { type: integer }
+      responses:
+        '201':
+          description: Product created
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  /admin/products/{id}:
+    get:
+      tags: [Admin Products]
+      summary: Get product
+      security: [{ adminToken: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      responses:
+        '200':
+          description: Product detail
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [Admin Products]
+      summary: Update product
+      security: [{ adminToken: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                sku:         { type: string }
+                name:        { type: string }
+                description: { type: string }
+                base_price:  { type: number }
+                qty:         { type: integer }
+                is_in_stock: { type: boolean }
+                is_active:   { type: boolean }
+                category_id: { type: integer }
+      responses:
+        '200':
+          description: Product updated
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  /admin/products/{id}/prices:
+    put:
+      tags: [Admin Products]
+      summary: Sync tier prices for a product
+      description: Replaces all tier prices for the product. Send an empty array to remove all tiers.
+      security: [{ adminToken: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [prices]
+              properties:
+                prices:
+                  type: array
+                  items:
+                    type: object
+                    required: [customer_group_id, price]
+                    properties:
+                      customer_group_id: { type: integer }
+                      price:             { type: number, minimum: 0 }
+      responses:
+        '200':
+          description: Tier prices synced
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        customer_group_id: { type: integer }
+                        price:             { type: string }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  /admin/products/{productId}/images:
+    post:
+      tags: [Admin Products]
+      summary: Upload product image
+      security: [{ adminToken: [] }]
+      parameters:
+        - in: path
+          name: productId
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [image]
+              properties:
+                image:
+                  type: string
+                  format: binary
+      responses:
+        '201':
+          description: Image uploaded
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  /admin/products/{productId}/images/{imageId}:
+    delete:
+      tags: [Admin Products]
+      summary: Delete product image
+      security: [{ adminToken: [] }]
+      parameters:
+        - in: path
+          name: productId
+          required: true
+          schema: { type: integer }
+        - in: path
+          name: imageId
+          required: true
+          schema: { type: integer }
+      responses:
+        '204':
+          description: Image deleted
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # ── Admin Categories ─────────────────────────────────────────
+  /admin/categories:
+    get:
+      tags: [Admin Categories]
+      summary: List categories
+      security: [{ adminToken: [] }]
+      responses:
+        '200':
+          description: Category list
+    post:
+      tags: [Admin Categories]
+      summary: Create category
+      security: [{ adminToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:        { type: string }
+                description: { type: string }
+      responses:
+        '201':
+          description: Category created
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  /admin/categories/{id}:
+    get:
+      tags: [Admin Categories]
+      summary: Get category
+      security: [{ adminToken: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      responses:
+        '200':
+          description: Category detail
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [Admin Categories]
+      summary: Update category
+      security: [{ adminToken: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:        { type: string }
+                description: { type: string }
+      responses:
+        '200':
+          description: Category updated
+    delete:
+      tags: [Admin Categories]
+      summary: Delete category
+      security: [{ adminToken: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      responses:
+        '204':
+          description: Category deleted
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # ── Admin Orders ─────────────────────────────────────────────
+  /admin/orders:
+    get:
+      tags: [Admin Orders]
+      summary: List all orders
+      security: [{ adminToken: [] }]
+      parameters:
+        - in: query
+          name: status
+          schema: { type: string, enum: [draft, submitted, approved, preparing, shipped, cancelled] }
+        - in: query
+          name: customer_id
+          schema: { type: integer }
+        - in: query
+          name: per_page
+          schema: { type: integer, default: 20 }
+      responses:
+        '200':
+          description: Paginated order list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Order' }
+                  meta: { $ref: '#/components/schemas/Pagination' }
+
+  /admin/orders/{id}:
+    get:
+      tags: [Admin Orders]
+      summary: Get order detail
+      security: [{ adminToken: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      responses:
+        '200':
+          description: Order detail
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Order' }
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /admin/orders/{id}/status:
+    patch:
+      tags: [Admin Orders]
+      summary: Transition order status
+      description: |
+        Allowed transitions:
+        - `submitted` → `approved` | `cancelled`
+        - `approved`  → `preparing` | `cancelled`
+        - `preparing` → `shipped`   | `cancelled`
+
+        Cancelling a non-draft order restores stock and reverses the credit balance.
+        An order status change triggers a real-time Socket.io event to the customer
+        and queues a notification email.
+      security: [{ adminToken: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status:
+                  type: string
+                  enum: [approved, preparing, shipped, cancelled]
+      responses:
+        '200':
+          description: Order status updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Order' }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '422':
+          description: Invalid status transition
+
+  # ── Customer Company (company admin) ─────────────────────────
+  /company/permissions:
+    get:
+      tags: [Customer Company]
+      summary: List all available permissions
+      security: [{ customerToken: [] }]
+      responses:
+        '200':
+          description: Permission list
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { type: string }
+                example: [orders.view, orders.create, orders.submit, orders.cancel, company.users]
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+
+  /company/roles:
+    get:
+      tags: [Customer Company]
+      summary: List company roles (company admin only)
+      security: [{ customerToken: [] }]
+      responses:
+        '200':
+          description: Role list with permissions
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/CompanyRole' }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [Customer Company]
+      summary: Create a company role (company admin only)
+      security: [{ customerToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  example: Comprador
+                permissions:
+                  type: array
+                  items: { type: string }
+                  example: [orders.view, orders.create]
+      responses:
+        '201':
+          description: Role created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CompanyRole' }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  /company/roles/{roleId}:
+    patch:
+      tags: [Customer Company]
+      summary: Update a company role (company admin only)
+      security: [{ customerToken: [] }]
+      parameters:
+        - in: path
+          name: roleId
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:        { type: string }
+                permissions: { type: array, items: { type: string } }
+      responses:
+        '200':
+          description: Role updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CompanyRole' }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [Customer Company]
+      summary: Delete a company role (company admin only)
+      security: [{ customerToken: [] }]
+      parameters:
+        - in: path
+          name: roleId
+          required: true
+          schema: { type: integer }
+      responses:
+        '204':
+          description: Role deleted
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /company/members:
+    get:
+      tags: [Customer Company]
+      summary: List company members with their roles (admin or company.users permission)
+      security: [{ customerToken: [] }]
+      responses:
+        '200':
+          description: Member list
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id:       { type: integer }
+                    name:     { type: string }
+                    email:    { type: string }
+                    is_admin: { type: boolean }
+                    roles:    { type: array, items: { type: string } }
+                    role_ids: { type: array, items: { type: integer } }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [Customer Company]
+      summary: Invite a new user to the company (admin or company.users permission)
+      description: Creates the customer account, attaches them to the company, and emails their generated password.
+      security: [{ customerToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [first_name, last_name, email]
+              properties:
+                first_name: { type: string }
+                last_name:  { type: string }
+                email:      { type: string, format: email }
+                role_ids:
+                  type: array
+                  description: Optional single role to assign (pass one ID; must belong to the company)
+                  maxItems: 1
+                  items: { type: integer }
+      responses:
+        '201':
+          description: User created and welcome email queued
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:    { type: integer }
+                  name:  { type: string }
+                  email: { type: string }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  /company/members/{id}/roles:
+    patch:
+      tags: [Customer Company]
+      summary: Assign roles to a member (company admin only)
+      security: [{ customerToken: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role_ids]
+              properties:
+                role_ids:
+                  type: array
+                  items: { type: integer }
+      responses:
+        '200':
+          description: Roles assigned
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  assigned: { type: array, items: { type: integer } }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  /company/members/{id}:
+    delete:
+      tags: [Customer Company]
+      summary: Remove a member from the company (company admin only)
+      description: Cannot remove the company admin. Detaches all roles.
+      security: [{ customerToken: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      responses:
+        '204':
+          description: Member removed
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          description: Cannot remove the company admin

@@ -14,6 +14,7 @@ class Product extends Model
         'base_price',
         'qty',
         'is_in_stock',
+        'is_active',
     ];
 
     public function categories()
@@ -24,5 +25,10 @@ class Product extends Model
     public function priceItems()
     {
         return $this->hasMany(PriceListItem::class, 'product_id', 'entity_id');
+    }
+
+    public function gallery()
+    {
+        return $this->hasMany(ProductImage::class, 'product_id', 'entity_id')->orderBy('position');
     }
 }

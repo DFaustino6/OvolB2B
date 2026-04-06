@@ -14,4 +14,9 @@ class CustomerGroup extends Model
     {
         return $this->hasMany(Customer::class);
     }
+
+    public function companies()
+    {
+        return $this->hasMany(\App\Models\Company::class);
+    }
 }

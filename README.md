@@ -72,12 +72,16 @@ php artisan migrate --seed
 
 Seeders criam:
 
-| Utilizador | Email | Password | Role |
-|---|---|---|---|
-| Admin | `admin@ovol.com` | `password` | admin |
-| Customer One | `customer1@ovol.com` | `password` | customer (STANDARD) |
-| Customer Two | `customer2@ovol.com` | `password` | customer (GOLD) |
-| Customer Three | `customer3@ovol.com` | `password` | customer (STANDARD) |
+| Utilizador | Email | Password | Empresa | Papel |
+|---|---|---|---|---|
+| Admin Backoffice | `admin@ovol.com` | `password` | — | — |
+| João Silva | `customer1@ovol.com` | `password` | Gráfica Silva Lda | Admin da empresa |
+| Maria Dourada | `customer2@ovol.com` | `password` | Papelaria Dourada SA | Admin da empresa |
+| Carlos Moderno | `customer3@ovol.com` | `password` | Escritórios Modernos Lda | Admin da empresa |
+| Ana Operadora | `member1@ovol.com` | `password` | Gráfica Silva Lda | Operador de Encomendas (orders.view/create/submit/cancel) |
+
+> Empresas `Gráfica Silva` e `Papelaria Dourada` são criadas com `status = approved`.
+> `Escritórios Modernos` é criada com `status = pending` para demonstrar o fluxo de aprovação.
 
 ### 4. Iniciar o servidor Laravel
 
@@ -95,14 +99,24 @@ cd socket-server && node server.js
 
 ---
 
+## API Docs (Swagger)
+
+Com o servidor a correr, abrir:
+
+```
+http://localhost:8000/api-docs
+```
+
+A especificação OpenAPI completa está em `public/api-docs/openapi.yaml` e cobre todos os endpoints de clientes e de administração.
+
+---
+
 ## Frontend Demo
 
-Abrir `http://localhost:8000` no browser.
-
-- Login com email/password
-- Tabela de encomendas com estado em português
-- Clique numa encomenda para ver detalhe (itens + histórico de estados)
-- Quando o admin atualiza um estado via API, o badge atualiza **em tempo real** via Socket.io
+| URL | Descrição |
+|---|---|
+| `http://localhost:8000/loja/login` | Portal do cliente |
+| `http://localhost:8000/admin/login` | Backoffice de administração |
 
 ---
 
@@ -127,458 +141,155 @@ php artisan test
 ## Base de Dados
 
 ```
-users ──────────────── customers ─────── customer_groups
-                           │
-                        orders ──────── order_statuses
-                           │                   ▲
-                      order_items        order_status_history
-                           │
-                        products ──────── price_list_items ── customer_groups
-                           │
-                     category_product
-                           │
-                        categories
+admin_users
+
+customers ──────────────── company_customer ──── companies ──── company_credits
+    │                                                │
+    │                                          company_roles
+    │                                                │
+    └── company_customer_roles ──────────── company_role_permissions
+    │
+  orders ──────── order_statuses
+    │                   ▲
+order_items       order_status_history
+    │
+products ──── price_list_items ──── customer_groups ──── companies
+    │
+product_images
+    │
+category_product
+    │
+categories
+
+countries
 ```
 
 ---
 
-## API Reference
+## Arquitectura
 
-**Base URL:** `http://localhost:8000/api/v1`
+### Repository Pattern
 
-Todos os endpoints (exceto login) requerem:
-```
-Authorization: Bearer <token>
-```
+Cada modelo de domínio tem uma interface em `app/Repositories/Contracts/` e uma implementação Eloquent em `app/Repositories/`. Os controllers dependem sempre da interface, nunca da implementação concreta — o binding é feito em `AppServiceProvider`.
 
----
-
-### Auth
+Vantagens neste projecto: os testes de feature usam SQLite in-memory sem alterar uma linha dos controllers; trocar Eloquent por outra camada de dados não toca nos controllers.
 
 ---
 
-#### `POST /auth/login`
+### Action Pattern
 
-Login. Retorna token Sanctum.
-
-**Request body:**
-```json
-{
-  "email": "admin@ovol.com",
-  "password": "password"
-}
-```
-
-**Response `200`:**
-```json
-{
-  "token": "1|abc123...",
-  "user": {
-    "id": 1,
-    "name": "Admin",
-    "email": "admin@ovol.com",
-    "role": "admin"
-  }
-}
-```
-
-**Response `401`** — credenciais inválidas:
-```json
-{ "message": "Invalid credentials." }
-```
+A lógica de negócio vive em `app/Actions/`, uma classe por operação. Os controllers são finos — validam, delegam numa Action e devolvem o Resource.
 
 ---
 
-#### `POST /auth/logout` 
+### Policies
 
-Invalida o token atual.
+As Policies em `app/Policies/` usam o hook `before()` para conceder todas as permissões a `AdminUser` sem duplicar lógica em cada método. Para utilizadores não-admin (customers), os métodos stub devolvem `false` — acesso negado por defeito até ser adicionada lógica de self-service.
 
-**Response `200`:**
-```json
-{ "message": "Logged out successfully." }
-```
 
----
-
-#### `GET /me` 
-
-Dados do utilizador autenticado.
-
-**Response `200`:**
-```json
-{
-  "id": 1,
-  "name": "Admin",
-  "email": "admin@ovol.com",
-  "role": "admin"
-}
-```
-
----
-
-### Produtos
-
----
-
-#### `GET /products` 
-
-Lista paginada de produtos. Resultado cacheado 5 minutos no Redis por combinação de filtros.
-
-**Query params:**
-
-| Param | Tipo | Descrição |
+| Policy | Modelo | Guards cobertos |
 |---|---|---|
-| `sku` | string | Pesquisa parcial por SKU |
-| `name` | string | Pesquisa parcial por nome |
-| `category_id` | integer | Filtrar por categoria |
-| `in_stock` | boolean | `true` / `false` |
-| `per_page` | integer | Resultados por página (default: 15) |
-
-**Response `200` — Admin** (vê `base_price` e todos os preços por grupo):
-```json
-{
-  "data": [
-    {
-      "id": 1,
-      "sku": "RESMA-A4-500",
-      "name": "Resma A4 500 Folhas",
-      "base_price": "4.00",
-      "qty": 200,
-      "is_in_stock": true,
-      "prices": [
-        { "group": "STANDARD", "price": "4.50" },
-        { "group": "GOLD",     "price": "3.80" }
-      ],
-      "categories": [
-        { "id": 1, "name": "Papel", "parent_id": null, "path": "1" },
-        { "id": 3, "name": "Resmas", "parent_id": 1, "path": "1/3" }
-      ]
-    }
-  ],
-  "links": { ... },
-  "meta": { "current_page": 1, "total": 6, ... }
-}
-```
-
-**Response `200` — Cliente** (vê preço final do seu grupo; fallback para `base_price`):
-```json
-{
-  "data": [
-    {
-      "id": 1,
-      "sku": "RESMA-A4-500",
-      "name": "Resma A4 500 Folhas",
-      "price": "3.80",
-      "qty": 200,
-      "is_in_stock": true,
-      "categories": [ ... ]
-    }
-  ]
-}
-```
-
----
-
-#### `GET /products/{id}` 
-
-Detalhe de um produto. Mesma lógica de preços por role.
-
-**Response `404`:**
-```json
-{ "message": "No query results for model [App\\Models\\Product] 99" }
-```
-
----
-
-#### `POST /products` 
-
-Criar produto. Invalida cache Redis (`products` tag).
-
-**Request body:**
-```json
-{
-  "sku": "ENV-C5",
-  "name": "Envelope C5",
-  "base_price": 4.50,
-  "category_ids": [2, 5]
-}
-```
-
-| Campo | Obrigatório | Regras |
-|---|---|---|
-| `sku` | ✅ | único |
-| `name` | ✅ | — |
-| `base_price` | ✅ | numérico ≥ 0 |
-| `category_ids` | ❌ | array de IDs existentes |
-
-**Response `201`:** recurso do produto criado (mesmo formato de GET).
-
-**Response `422`** — SKU duplicado:
-```json
-{
-  "message": "The sku has already been taken.",
-  "errors": { "sku": ["The sku has already been taken."] }
-}
-```
-
----
-
-#### `PATCH /products/{id}` 
-
-Atualizar produto. Todos os campos são opcionais. Invalida cache Redis.
-
-**Request body:**
-```json
-{
-  "name": "Envelope C5 Premium",
-  "base_price": 5.00,
-  "category_ids": [2]
-}
-```
-
-**Response `200`:** recurso do produto atualizado.
-
----
-
-### Clientes
-
----
-
-#### `GET /customers` 
-
-Lista paginada de clientes.
-
-**Response `200`:**
-```json
-{
-  "data": [
-    {
-      "id": 1,
-      "name": "Customer One",
-      "email": "customer1@ovol.com",
-      "group": "STANDARD",
-      "credit_limit": "5000.00",
-      "payment_days": 30
-    }
-  ]
-}
-```
-
----
-
-#### `GET /customers/{id}` 
-
-Detalhe de um cliente.
-
----
-
-#### `POST /customers` 
-
-Criar cliente. A password é **gerada automaticamente** e retornada uma única vez na resposta.
-
-**Request body:**
-```json
-{
-  "name": "Gráfica Silva",
-  "email": "silva@grafica.pt",
-  "customer_group_id": 2,
-  "credit_limit": 5000.00,
-  "payment_days": 30
-}
-```
-
-| Campo | Obrigatório | Regras |
-|---|---|---|
-| `name` | ✅ | — |
-| `email` | ✅ | único, formato email |
-| `customer_group_id` | ✅ | ID existente em `customer_groups` |
-| `credit_limit` | ✅ | numérico ≥ 0 |
-| `payment_days` | ✅ | inteiro ≥ 0 |
-
-**Response `201`:**
-```json
-{
-  "customer": {
-    "id": 4,
-    "name": "Gráfica Silva",
-    "email": "silva@grafica.pt",
-    "group": "GOLD",
-    "credit_limit": "5000.00",
-    "payment_days": 30
-  },
-  "generated_password": "aB3kX9mZqR1w"
-}
-```
-
----
-
-#### `PATCH /customers/{id}` 
-
-Atualizar dados comerciais de um cliente. Todos os campos são opcionais.
-
-**Request body:**
-```json
-{
-  "customer_group_id": 1,
-  "credit_limit": 10000.00,
-  "payment_days": 60
-}
-```
-
-**Response `200`:** recurso do cliente atualizado.
-
----
-
-### Encomendas
-
----
-
-#### `GET /orders` 
-
-Lista paginada. Admin vê todas; cliente vê apenas as suas.
-
-**Response `200`:**
-```json
-{
-  "data": [
-    {
-      "id": 1,
-      "status": "submitted",
-      "status_label": "Submetida",
-      "total": "39.90",
-      "notes": null,
-      "customer": {
-        "id": 1,
-        "name": "Customer One",
-        "email": "customer1@ovol.com",
-        "group": "STANDARD"
-      },
-      "items": [
-        {
-          "product_id": 1,
-          "sku": "RESMA-A4-500",
-          "name": "Resma A4 500 Folhas",
-          "quantity": 10,
-          "price": "3.99",
-          "total": "39.90"
-        }
-      ],
-      "status_history": [
-        { "status": "draft",     "status_label": "Rascunho",  "created_at": "2026-03-26T20:00:00Z" },
-        { "status": "submitted", "status_label": "Submetida", "created_at": "2026-03-26T20:05:00Z" }
-      ],
-      "created_at": "2026-03-26T20:00:00Z"
-    }
-  ]
-}
-```
-
----
-
-#### `GET /orders/{id}` 
-
-Detalhe de uma encomenda. Cliente recebe `403` se tentar aceder a encomenda de outro cliente.
-
----
-
-#### `POST /orders`  (cliente)
-
-Criar encomenda em estado `draft`. O preço por item é resolvido pela tabela de preços do grupo do cliente (com fallback para `base_price`). Stock **não** é reservado nesta fase, porque é como se tratasse de um carinho e o cliente quando submete a encomenda é feita a validação de stock nesse momento.
-
-**Request body:**
-```json
-{
-  "items": [
-    { "product_id": 1, "quantity": 10 },
-    { "product_id": 3, "quantity": 5 }
-  ],
-  "notes": "Entrega urgente"
-}
-```
-
-| Campo | Obrigatório | Regras |
-|---|---|---|
-| `items` | ✅ | array com pelo menos 1 item |
-| `items.*.product_id` | ✅ | ID existente em `products` |
-| `items.*.quantity` | ✅ | inteiro ≥ 1 |
-| `notes` | ❌ | texto livre |
-
-**Response `201`:** recurso da encomenda criada com status `draft`.
-
----
-
-#### `POST /orders/{id}/submit`  (cliente)
-
-Submete a encomenda. Verifica e desconta stock de cada produto dentro de uma transação com `SELECT FOR UPDATE` para evitar race conditions.
-
-**Response `200`:** encomenda com status `submitted`.
-
-**Response `422`** — stock insuficiente:
-```json
-{ "message": "Insufficient stock for product RESMA-A4-500. Available: 3." }
-```
-
-**Response `422`** — encomenda não está em `draft`:
-```json
-{ "message": "Only draft orders can be submitted." }
-```
-
----
-
-#### `PATCH /orders/{id}/status` 
-
-Atualizar estado da encomenda. Ao cancelar, o stock é restaurado nos produtos. Emite evento Socket.io em tempo real para todos os clientes conectados.
-
-**Request body:**
-```json
-{ "status": "approved" }
-```
-
-Valores aceites: `approved`, `preparing`, `shipped`, `cancelled`
-
-**Fluxo de transições válidas:**
-
-```
-draft ──► submitted ──► approved ──► preparing ──► shipped
-                │            │            │
-                ▼            ▼            ▼
-            cancelled    cancelled    cancelled
-```
-
-**Response `200`:** encomenda atualizada.
-
-**Response `422`** — transição inválida:
-```json
-{ "message": "Cannot transition from 'draft' to 'approved'." }
-```
-
-**Evento Socket.io emitido** (canal `order.status.updated`):
-```json
-{
-  "order_id": 1,
-  "status": "approved",
-  "status_label": "Aprovada",
-  "customer_id": 1
-}
-```
-
----
-
-## Eventos em Tempo Real
-
-O servidor Node.js (`socket-server/server.js`) subscreve o canal Redis `order.status.updated` e faz broadcast via Socket.io para todos os clientes conectados.
-
-O frontend demo ouve este evento e atualiza o badge da encomenda na tabela sem recarregar a página.
-
-> **Nota:** `REDIS_PREFIX=` deve estar **vazio** no `.env` para que o canal pub/sub não seja prefixado e o servidor Node.js consiga subscrever corretamente.
+| `CompanyPolicy` | `Company` | Admin: tudo; Customer: negado |
+| `CustomerPolicy` | `Customer` | Admin: tudo; Customer: negado |
 
 ---
 
 ## Notas de Implementação
 
-- **Cache com tags** — `Cache::tags('products')` permite invalidar apenas os produtos sem limpar toda a cache Redis. A cache é reconstruída na próxima listagem.
-- **Stock** — coluna `qty` + `is_in_stock` (boolean) nos produtos para leitura rápida de disponibilidade sem verificar se a quantidade é maior que zero.
-- **Race conditions** — `SELECT FOR UPDATE` em transação no momento do submit impede sobrevenda em cenários concorrentes.
+- **Cache com tags** — `Cache::tags('products')` permite invalidar apenas os produtos sem limpar toda a cache Redis.
+- **Stock** — coluna `qty` + `is_in_stock` nos produtos. `SELECT FOR UPDATE` em transação no submit impede sobrevenda em cenários concorrentes.
 - **Estados em português** — tabela `order_statuses` com `status` (código) e `label` (nome PT), referenciada por FK em `orders` e `order_status_history`.
-- **Password automática** — `POST /customers` gera password aleatória de 12 caracteres, retornada uma única vez na resposta `201`.
-- **ForceJsonResponse** — middleware que força `Accept: application/json` em todas as rotas da API, garantindo respostas JSON mesmo em erros de validação.
+- **ForceJsonResponse** — middleware que força respostas JSON em todas as rotas da API, incluindo erros de validação.
+- **Dual auth** — dois guards Sanctum independentes: `auth:sanctum` (tabela `customers`) e `auth:admin` (tabela `admin_users`). Tokens e sessões completamente separados.
+- **Socket.io** — o servidor Node.js subscreve o canal Redis `order.status.updated` e faz broadcast via Socket.io para a room `customer.{id}`. O frontend atualiza o badge em tempo real sem recarregar a página. `REDIS_PREFIX=` deve estar vazio no `.env`.
+
+---
+
+## Alterações v2
+
+### Empresa & Aprovação
+
+- Campo `status` (`pending` / `approved` / `rejected`) adicionado às empresas.
+- Clientes só conseguem fazer login se a empresa estiver `approved` — verificação no login e em cada pedido autenticado (`EnsureCompanyApproved` middleware).
+- Backoffice permite aprovar/rejeitar empresas diretamente na listagem e no formulário de edição.
+- Campo `admin_customer_id` na tabela `companies` — identifica o cliente que é o administrador da empresa.
+
+### Sistema de Roles e Permissões (estilo Magento)
+
+- Tabelas `company_roles`, `company_role_permissions` e `company_customer_roles`.
+- Permissões disponíveis: `orders.view`, `orders.create`, `orders.submit`, `orders.cancel`, `company.users`.
+- O admin da empresa tem sempre todas as permissões implicitamente, sem necessidade de role.
+- O admin pode criar roles com permissões específicas e atribuí-las a membros da empresa.
+- Utilizadores com permissão `company.users` podem gerir membros (convidar, remover, atribuir role).
+
+### Gestão de Membros da Empresa (portal do cliente)
+
+- Novo painel "Utilizadores" no portal do cliente, visível ao admin e a utilizadores com `company.users`.
+- Convidar novo utilizador: cria conta, associa à empresa, atribui role e envia email com credenciais.
+- Se o email já existir (utilizador removido e re-adicionado), associa à empresa sem criar nova conta.
+- Remover membro: desassocia da empresa e remove todos os roles. O admin da empresa não pode ser removido.
+
+### Tier Prices (Preços por Grupo)
+
+- Tabela `price_list_items` (produto + grupo de cliente + preço).
+- Criação e edição de produtos incluem gestão de tier prices via modal.
+- Endpoint `PUT /admin/products/{id}/prices` substitui todos os preços de uma vez (delete + recreate).
+- Clientes vêem o preço do seu grupo; fallback para `base_price` se não existir tier price.
+
+### Grupos de Cliente
+
+- CRUD completo no backoffice (`/admin/customer-groups`).
+- Proteção contra eliminação de grupos em uso por empresas.
+
+### Produtos
+
+- Campo `is_active` — toggle slider no backoffice. Só produtos ativos aparecem no catálogo de clientes.
+
+### Backoffice (UI)
+
+- Dashboard com KPIs: encomendas pendentes, total de clientes, total de produtos, receita do mês.
+- Navegação separada para Produtos, Categorias e Grupos (era um único separador "Catálogo").
+- Listagem de empresas com botões de aprovação/rejeição inline.
+- Clientes: coluna de role removida, badge "Admin" calculado a partir de `admin_customer_id`.
+
+### Portal do Cliente (UI)
+
+- Navbar com categorias raiz dinâmicas (carregadas via API).
+- Filtro de categorias no catálogo mostra apenas subcategorias da categoria selecionada na navbar.
+- Página "A Minha Conta": sidebar vertical, info de empresa com estado de aprovação, edição de perfil e alteração de password.
+- Encomendas: botão "Cancelar" visível em rascunhos; estado do botão "Submeter" reposto corretamente após sucesso ou erro.
+- Socket.io: estado das encomendas atualiza em tempo real quando o admin muda o estado no backoffice.
+
+### `PATCH /me`
+
+- Novo endpoint para o cliente atualizar o próprio perfil (nome, email, password).
+- Requer `current_password` para alterar a password.
+
+---
+
+## Funcionalidades Futuras
+
+### Catálogo — Página de Produto
+
+- Página de detalhe de produto (`/loja/produtos/{id}`) com galeria de imagens, descrição completa, stock disponível e preço do grupo.
+- Botão "Adicionar ao carrinho" diretamente na página de detalhe.
+- Links de produto clicáveis na listagem do catálogo.
+
+### Carinho
+
+- Carrinho persistente acessível em qualquer página do portal.
+- Adição de produtos sem sair da página; atualização de quantidades e remoção de linhas inline.
+
+### Checkout — Morada de Entrega
+
+- Tabela `customer_addresses` para guardar moradas reutilizáveis por cliente que são partilhadas por toda a empresa.
+- No checkout, o cliente selecciona uma morada guardada.
+
+### Checkout — Método de Pagamento
+
+- Selecção de método de pagamento: transferência bancária, débito directo, crédito da empresa.
+- Para crédito da empresa, validar limite disponível antes de confirmar.
+
+### Checkout — Método de Envio
+
+- Selecção de método de envio com custo associado.
