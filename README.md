@@ -275,11 +275,6 @@ As Policies em `app/Policies/` usam o hook `before()` para conceder todas as per
 - Botão "Adicionar ao carrinho" diretamente na página de detalhe.
 - Links de produto clicáveis na listagem do catálogo.
 
-### Carinho
-
-- Carrinho persistente acessível em qualquer página do portal.
-- Adição de produtos sem sair da página; atualização de quantidades e remoção de linhas inline.
-
 ### Checkout — Morada de Entrega
 
 - Tabela `customer_addresses` para guardar moradas reutilizáveis por cliente que são partilhadas por toda a empresa.
